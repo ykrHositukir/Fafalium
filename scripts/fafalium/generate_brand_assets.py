@@ -10,18 +10,21 @@ It overwrites the existing binary brand assets in place, preserving every
 file's existing pixel dimensions (the Tauri bundler and NSIS installer
 expect exact sizes):
 
-- desktop/icons/**/ *.png  (Windows/Store/Android/iOS icon sets)
-- desktop/icons/icon.ico   (16..256) and desktop/icons/icon.icns (16..512)
+- desktop/icons/**.png  (Windows/Store/Android/iOS icon sets)
+- desktop/icons/icon.ico (16..256, multi-size)
+- desktop/icons/icon.icns (16..512, PNG-based ICNS built manually so it
+  works on every platform, not just Pillow builds with ICNS save support)
 - desktop/installer/nsis-header.bmp (150x57) / nsis-sidebar.bmp (164x314)
 - frame/public/zephium-icon.png / zephium-icon@2x.png (file names kept for
   compatibility; contents become the Fafalium mark)
-- assets/brand/zephium-logo.png (1024x1024)
+- assets/brand/zephium-logo.png
 
 Usage: python3 generate_brand_assets.py --repo /path/to/repo
 """
 from __future__ import annotations
 
 import argparse
+import struct
 import sys
 from pathlib import Path
 
@@ -40,10 +43,20 @@ REQUIRED = [
     "desktop/icons/128x128.png",
     "desktop/icons/128x128@2x.png",
     "desktop/icons/icon.ico",
+    "desktop/icons/icon.icns",
 ]
 
 ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
-ICNS_SIZES = [16, 32, 64, 128, 256, 512]
+# ICNS chunk types for PNG-compressed entries.
+ICNS_PNG_TYPES = {
+    16: b"icp4",
+    32: b"icp5",
+    64: b"ic11",
+    128: b"ic07",
+    256: b"ic08",
+    512: b"ic09",
+    1024: b"ic10",
+}
 
 
 def lerp(a: tuple[int, int, int], b: tuple[int, int, int], t: float) -> tuple[int, int, int]:
@@ -116,6 +129,24 @@ def make_installer_bmp(width: int, height: int) -> Image.Image:
     return img
 
 
+def save_icns(path: Path, base_size: int = 512) -> None:
+    """Write a valid PNG-based ICNS by hand (deterministic, portable)."""
+    import io
+
+    chunks: list[bytes] = []
+    for size in [16, 32, 64, 128, 256, 512, 1024]:
+        scale = base_size if size <= base_size else base_size
+        mark = make_mark(scale).resize((size, size), Image.LANCZOS)
+        buf = io.BytesIO()
+        mark.save(buf, format="PNG")
+        png = buf.getvalue()
+        icon_type = ICNS_PNG_TYPES[size]
+        chunks.append(icon_type + struct.pack(">I", len(png) + 8) + png)
+    body = b"".join(chunks)
+    data = b"icns" + struct.pack(">I", len(body) + 8) + body
+    path.write_bytes(data)
+
+
 def walk_icon_pngs(repo: Path) -> list[Path]:
     targets: list[Path] = []
     icons = repo / "desktop/icons"
@@ -175,13 +206,15 @@ def main() -> None:
 
     icns = repo / "desktop/icons/icon.icns"
     try:
-        base = make_mark(512)
-        base.save(icns, format="ICNS", sizes=[(s, s) for s in ICNS_SIZES])
+        save_icns(icns)
+        # sanity check: header magic + size field
+        head = icns.read_bytes()[:8]
+        if head[:4] != b"icns" or struct.unpack(">I", head[4:])[0] < 100:
+            raise RuntimeError("icns header invalid")
         regenerated += 1
-        print("[assets] icns desktop/icons/icon.icns (512 base)")
+        print("[assets] icns desktop/icons/icon.icns (manual PNG-based ICNS)")
     except Exception as exc:  # noqa: BLE001
-        # macOS-only asset; the Windows build does not need it. Keep old file.
-        print(f"[assets][warn] icns not regenerated ({exc}); keeping existing file")
+        failures.append(f"icon.icns: {exc}")
 
     for rel, (w, h) in {
         "desktop/installer/nsis-header.bmp": (150, 57),
