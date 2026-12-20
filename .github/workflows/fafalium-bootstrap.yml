@@ -1,17 +1,5 @@
 name: Fafalium bootstrap
 
-# One-time (re-runnable) pipeline that turns the empty Fafalium repository
-# into the full Fafalium source tree:
-#   1. checks out the upstream Zephium source (public repository),
-#   2. applies the Fafalium rebrand (scripts/fafalium/rebrand.py),
-#   3. regenerates every Fafalium brand asset (icons, ico/icns, NSIS art),
-#   4. force-pushes the result to main of THIS repository,
-#   5. builds the Windows NSIS installer from the pushed tree and publishes
-#      it as a run artifact plus a draft release (Fafalium-Setup-x64.exe).
-#
-# The workflow is idempotent: if main already carries the .fafalium-source
-# marker, it skips unless "force" is checked.
-
 on:
   workflow_dispatch:
     inputs:
@@ -20,11 +8,6 @@ on:
         required: false
         default: main
         type: string
-      force:
-        description: Re-run even if main already contains the Fafalium baseline
-        required: false
-        default: false
-        type: boolean
   push:
     branches: [main]
     paths:
@@ -39,31 +22,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  bootstrap-source:
-    name: Import and rebrand the Zephium source
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    outputs:
-      imported: ${{ steps.import.outputs.imported }}
+  build-windows:
+    name: Build Fafalium-Setup-x64.exe
+    runs-on: windows-2025
+    timeout-minutes: 150
     steps:
-      - name: Checkout the Fafalium repository (seed)
+      - name: Checkout seed scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Detect an existing Fafalium baseline on main
-        id: baseline
-        run: |
-          if git fetch origin main --quiet 2>/dev/null && git cat-file -e origin/main:.fafalium-source 2>/dev/null; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Report an existing baseline
-        if: ${{ steps.baseline.outputs.present == 'true' && !inputs.force }}
-        run: echo "::notice::Fafalium baseline already present on main; nothing to import. Use the 'Fafalium build' workflow for later commits, or check 'force' to re-import."
-
       - name: Checkout upstream Zephium
-        if: ${{ steps.baseline.outputs.present != 'true' || inputs.force }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: zephium-browser/Zephium
@@ -71,66 +38,26 @@ jobs:
           path: upstream
           persist-credentials: false
 
-      - name: Carry the Fafalium seed files into the imported tree
-        if: ${{ steps.baseline.outputs.present != 'true' || inputs.force }}
-        run: |
-          cp .github/workflows/fafalium-bootstrap.yml upstream/.github/workflows/
-          cp .github/workflows/fafalium-build.yml upstream/.github/workflows/
-          mkdir -p upstream/scripts/fafalium
-          cp scripts/fafalium/*.py upstream/scripts/fafalium/
+      - name: Install Pillow for brand assets
+        run: python -m pip install --upgrade pillow
 
-      - name: Apply the Fafalium rebrand
-        if: ${{ steps.baseline.outputs.present != 'true' || inputs.force }}
-        run: python3 scripts/fafalium/rebrand.py --repo upstream
-
-      - name: Install Pillow for the brand asset tooling
-        if: ${{ steps.baseline.outputs.present != 'true' || inputs.force }}
-        run: python3 -m pip install --upgrade pillow
+      - name: Apply Fafalium rebrand
+        run: python scripts/fafalium/rebrand.py --repo upstream
 
       - name: Generate Fafalium brand assets
-        if: ${{ steps.baseline.outputs.present != 'true' || inputs.force }}
-        run: python3 scripts/fafalium/generate_brand_assets.py --repo upstream
-
-      - name: Commit and push the Fafalium baseline to main
-        id: import
-        if: ${{ steps.baseline.outputs.present != 'true' || inputs.force }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cd upstream
-          git config user.name "Fafalium Bootstrap"
-          git config user.email "actions@github.com"
-          upstream_sha="$(git rev-parse HEAD)"
-          git add -A
-          git commit -m "[fafalium-bootstrap] Fafalium baseline rebrand from Zephium@${upstream_sha}"
-          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:main" --force
-          echo "imported=true" >> "$GITHUB_OUTPUT"
-
-  build-windows:
-    name: Build Fafalium-Setup-x64.exe
-    needs: bootstrap-source
-    if: ${{ needs.bootstrap-source.outputs.imported == 'true' }}
-    runs-on: windows-2025
-    timeout-minutes: 150
-    steps:
-      - name: Checkout the pushed Fafalium baseline
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: main
-          persist-credentials: false
-
-      - name: Install Pillow for the brand asset tooling
-        run: python -m pip install --upgrade pillow
+        run: python scripts/fafalium/generate_brand_assets.py --repo upstream
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: .node-version
+          node-version-file: upstream/.node-version
           cache: pnpm
+          cache-dependency-path: upstream/pnpm-lock.yaml
 
       - name: Install the pinned Rust toolchain
         shell: bash
+        working-directory: upstream
         run: |
           channel="$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' rust-toolchain.toml | head -n1)"
           rustup toolchain install --profile minimal "${channel:-stable}"
@@ -138,23 +65,27 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: fafalium-windows
+          workspaces: upstream
 
-      - run: pnpm install --frozen-lockfile
+      - name: Install dependencies
+        working-directory: upstream
+        run: pnpm install --frozen-lockfile
 
       - name: Build the NSIS installer
-        working-directory: desktop
+        working-directory: upstream/desktop
         run: pnpm tauri build --bundles nsis
 
       - name: Collect the installer as Fafalium-Setup-x64.exe
         shell: bash
+        working-directory: upstream
         run: |
           set -euo pipefail
           VERSION="$(grep -m1 '^version' desktop/Cargo.toml | sed 's/.*"\(.*\)".*/\1/')"
           echo "VERSION=${VERSION}" >> "${GITHUB_ENV}"
-          mkdir -p dist
+          mkdir -p ../dist
           installer="$(ls target/release/bundle/nsis/Fafalium_*_x64-setup.exe | head -n1)"
-          cp "${installer}" dist/Fafalium-Setup-x64.exe
-          ls -l dist
+          cp "${installer}" ../dist/Fafalium-Setup-x64.exe
+          ls -l ../dist
 
       - name: Upload Fafalium-Setup-x64.exe
         uses: actions/upload-artifact@v4
@@ -174,5 +105,5 @@ jobs:
           gh release create "${TAG}" \
             --draft \
             --title "Fafalium ${VERSION} (build ${GITHUB_RUN_NUMBER})" \
-            --notes "Baseline Fafalium build imported from Zephium. Windows 11 x64 NSIS installer, unsigned, experimental. Rebranded identity (product name, icons, installer art, UI strings); internal contracts unchanged." \
+            --notes "Baseline Fafalium build imported from Zephium. Windows 11 x64 NSIS installer, unsigned, experimental." \
             dist/Fafalium-Setup-x64.exe
