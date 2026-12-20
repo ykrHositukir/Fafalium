@@ -44,6 +44,16 @@ jobs:
       - name: Apply Fafalium rebrand
         run: python scripts/fafalium/rebrand.py --repo upstream
 
+      - name: Keep app.zephium identifier for build check
+        shell: pwsh
+        run: |
+          Get-ChildItem upstream -Recurse -File -Include *.json,*.toml,*.rs,*.hbs | ForEach-Object {
+            $c = Get-Content $_.FullName -Raw
+            if ($c -match 'app\.fafalium') {
+              ($c -replace 'app\.fafalium', 'app.zephium') | Set-Content $_.FullName -NoNewline
+            }
+          }
+
       - name: Generate Fafalium brand assets
         run: python scripts/fafalium/generate_brand_assets.py --repo upstream
 
