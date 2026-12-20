@@ -54,6 +54,30 @@ jobs:
             }
           }
 
+      - name: Fix desktop template Name=Fafalium
+        shell: pwsh
+        run: |
+          $p = "upstream/desktop/linux/zephium.desktop.hbs"
+          if (Test-Path $p) {
+            $lines = Get-Content $p
+            $replaced = $false
+            $out = @()
+            foreach ($line in $lines) {
+              if ($line -match '^Name=') {
+                if (-not $replaced) {
+                  $out += "Name=Fafalium"
+                  $replaced = $true
+                }
+              } else {
+                $out += $line
+              }
+            }
+            if (-not $replaced) {
+              $out += "Name=Fafalium"
+            }
+            Set-Content $p -Value ($out -join "`n") -NoNewline
+          }
+
       - name: Generate Fafalium brand assets
         run: python scripts/fafalium/generate_brand_assets.py --repo upstream
 
