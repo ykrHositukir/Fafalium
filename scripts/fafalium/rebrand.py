@@ -27,7 +27,7 @@ PINNED_UPSTREAM = "ce4a2e38f6b5414f2fa76ecd7bde0b642957166f"
 
 # Where the fork patch lives. The patch is the fork's single source of truth.
 PATCH_URL = "https://fafalium-patch-hn54.zai-ai.site/fafalium.patch"
-PATCH_SHA256 = "64438c1fc7d03c9c74a99047178c8b262c555b14c7cdf93366b02bdf465a8a87"
+PATCH_SHA256 = "9abf2463c3ffefb4af9b2c343d3f633df134e89ba7f2e02caba07c827a1a6405"
 
 
 def run(command: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
@@ -95,6 +95,7 @@ def validate(repo: Path) -> None:
         ("frame/src/features/settings/components/sections/BackupPage.svelte", "backup-entry"),
         ("frame/src/features/settings/components/sections/WidgetsPage.svelte", "WIDGET_KINDS"),
         ("frame/messages/ja.json", "ほしくんエージェント"),
+        ("crates/zephium-core/src/commands.rs", 'Keys::same("CmdOrCtrl+Shift+A")'),
     ]
     for rel, needle in checks:
         path = repo / rel
