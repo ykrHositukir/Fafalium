@@ -27,7 +27,7 @@ PINNED_UPSTREAM = "ce4a2e38f6b5414f2fa76ecd7bde0b642957166f"
 
 # Where the fork patch lives. The patch is the fork's single source of truth.
 PATCH_URL = "https://fafalium-patch-hn54.zai-ai.site/fafalium.patch"
-PATCH_SHA256 = "967da52e6b737e14b5e64bb2544458500203ab122fa36dd36a51e8abca594a6b"
+PATCH_SHA256 = "24e3790cbd2e138b530267e74f9c72df4ee311eaaee51fd6842723e795f4d962"
 
 
 def run(command: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
