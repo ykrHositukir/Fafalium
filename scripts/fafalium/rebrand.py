@@ -27,7 +27,7 @@ PINNED_UPSTREAM = "ce4a2e38f6b5414f2fa76ecd7bde0b642957166f"
 
 # Where the fork patch lives. The patch is the fork's single source of truth.
 PATCH_URL = "https://fafalium-patch-hn54.zai-ai.site/fafalium.patch"
-PATCH_SHA256 = "2939dc5761737871c80dabcc84949b04ee24e6a68e94b19e7ee31f45a47fef1f"
+PATCH_SHA256 = "967da52e6b737e14b5e64bb2544458500203ab122fa36dd36a51e8abca594a6b"
 
 
 def run(command: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
@@ -98,6 +98,7 @@ def validate(repo: Path) -> None:
         ("crates/zephium-core/src/commands.rs", 'Keys::same("CmdOrCtrl+Shift+A")'),
         ("frame/src/features/hoshikun-search/components/HoshikunSearch.svelte", "Hoshikun(GPT)"),
         ("frame/src/shared/pixel/palette.ts", "PixelMode"),
+        ("scripts/ci/annotate-build.mjs", "zephium-desktop"),
     ]
     for rel, needle in checks:
         path = repo / rel
