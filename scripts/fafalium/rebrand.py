@@ -27,7 +27,7 @@ PINNED_UPSTREAM = "ce4a2e38f6b5414f2fa76ecd7bde0b642957166f"
 
 # Where the fork patch lives. The patch is the fork's single source of truth.
 PATCH_URL = "https://fafalium-patch-hn54.zai-ai.site/fafalium.patch"
-PATCH_SHA256 = "a1f9b927d9e93ca8439afc2146aa8569635133b0d361bd6c7a8c38a80d02620e"
+PATCH_SHA256 = "62a3dcd01e59d1c6b133d078d86a8c6edf6962559ba4958a46b2274cb8d8cae0"
 
 
 def run(command: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
@@ -40,6 +40,9 @@ def reset_to_pinned(repo: Path) -> str:
     current = run(["git", "rev-parse", "HEAD"], cwd=repo).stdout.strip()
     if current == PINNED_UPSTREAM:
         print(f"[import] already at the pinned commit {PINNED_UPSTREAM[:8]}")
+        # HEAD is right, but the working tree may not be pristine.
+        run(["git", "checkout", "--force", "HEAD"], cwd=repo)
+        run(["git", "clean", "-fdx"], cwd=repo)
         return current
     print(f"[import] resetting {current[:8]} -> {PINNED_UPSTREAM[:8]} (the patch's own commit)")
     fetched = run(["git", "fetch", "origin", PINNED_UPSTREAM, "--depth", "1"], cwd=repo)
@@ -97,7 +100,7 @@ def validate(repo: Path) -> None:
         ("frame/messages/ja.json", "ほしくんエージェント"),
         ("crates/zephium-core/src/commands.rs", 'Keys::same("CmdOrCtrl+Shift+A")'),
         ("frame/src/features/hoshikun-search/components/HoshikunSearch.svelte", "Hoshikun(GPT)"),
-        ("frame/src/shared/pixel/palette.ts", "PixelMode"),
+        ("frame/src/shared/pixel/palette.ts", "PALETTES"),
         ("scripts/ci/annotate-build.mjs", "zephium-desktop"),
     ]
     for rel, needle in checks:
