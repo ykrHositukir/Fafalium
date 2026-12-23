@@ -169,6 +169,15 @@ def main() -> None:
     if not (repo / "desktop/tauri.conf.json").exists():
         raise SystemExit(f"[assets] not the expected repo layout: {repo}")
 
+    # The import's identity snapshot, put back before anything else looks at
+    # the tree: the step between the import and this one rewrote the
+    # product's own name to the upstream's "for the build check", and the
+    # snapshot restores those files byte for byte, so what is dressed here
+    # is what the patch meant.
+    from rebrand import restore_identity
+
+    restore_identity(repo)
+
     regenerated = 0
     failures: list[str] = []
 
