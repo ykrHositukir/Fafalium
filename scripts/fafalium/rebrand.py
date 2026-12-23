@@ -41,7 +41,7 @@ PINNED_UPSTREAM = "ce4a2e38f6b5414f2fa76ecd7bde0b642957166f"
 
 # Where the fork patch lives. The patch is the fork's single source of truth.
 PATCH_URL = "https://fafalium-patch-hn54.zai-ai.site/fafalium.patch"
-PATCH_SHA256 = "a851230766791cee5384dd4e87cc2941a02a141f4f0cdd154e4e011b63e3d493"
+PATCH_SHA256 = "a34f9e62165a7ee20f8535c1685833ded846876f39f361b1e7092eae7477d173"
 
 # The identity snapshot: every file of these kinds that names the product,
 # kept aside for the step that used to rewrite the name, and put back by
