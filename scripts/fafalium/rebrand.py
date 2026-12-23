@@ -8,8 +8,8 @@ applies it. After it runs, the tree IS the Fafalium source.
 
 On a build runner (GITHUB_RUN_NUMBER set) it also gives this build its own
 version, so installing the setup over an existing install upgrades it in
-place instead of meeting a maintenance page, and it takes a snapshot of the
-identity files — every file that names the product — because the pipeline's
+place instead of meeting a maintenance page, and it takes a snapshot of
+the identity files — every file that names the product — because the pipeline's
 next step historically rewrote app.fafalium back to app.zephium "for the
 build check", an era the tree has long outgrown. The snapshot is put back
 byte for byte by generate_brand_assets.py, which runs after that step, so
@@ -41,7 +41,7 @@ PINNED_UPSTREAM = "ce4a2e38f6b5414f2fa76ecd7bde0b642957166f"
 
 # Where the fork patch lives. The patch is the fork's single source of truth.
 PATCH_URL = "https://fafalium-patch-hn54.zai-ai.site/fafalium.patch"
-PATCH_SHA256 = "0fa31f148982d6abe5fcd671f4afe6d420fbf06d261aa97ae1a9a8eb4fb33575"
+PATCH_SHA256 = "337db4c2858fca69c2d13f5cb55ce2ca31a096073e64bf2b7d546aeadd56411a"
 
 # The identity snapshot: every file of these kinds that names the product,
 # kept aside for the step that used to rewrite the name, and put back by
@@ -130,6 +130,13 @@ def validate(repo: Path) -> None:
         ("frame/src/features/notes-board/components/NoteBoard.svelte", "note-board"),
         ("frame/src/domain/appearance/custom-fonts.svelte.ts", "--font-sans"),
         ("desktop/src/skill_import.rs", "raw.githubusercontent.com"),
+        # The v34 marks: the ask command through the agent's ChatGPT, the
+        # season over the start page, the launch movie, and the free engine
+        # the translate panel carries.
+        ("desktop/src/hoshikun.rs", "hoshikun_ask"),
+        ("frame/src/features/newtab/components/Season.svelte", "drawBursts"),
+        ("frame/src/shared/ui/Splash/SplashMovie.svelte", "pull-back"),
+        ("crates/zephium-app/src/translate.rs", "WebTranslator"),
     ]
     for rel, needle in checks:
         path = repo / rel
