@@ -1,0 +1,1 @@
+TEST: probe write of a normal file. This file is part of a permission test and will be deleted.
