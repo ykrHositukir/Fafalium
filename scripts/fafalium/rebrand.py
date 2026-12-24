@@ -41,7 +41,7 @@ PINNED_UPSTREAM = "ce4a2e38f6b5414f2fa76ecd7bde0b642957166f"
 
 # Where the fork patch lives. The patch is the fork's single source of truth.
 PATCH_URL = "https://fafalium-patch-hn54.zai-ai.site/fafalium.patch"
-PATCH_SHA256 = "337db4c2858fca69c2d13f5cb55ce2ca31a096073e64bf2b7d546aeadd56411a"
+PATCH_SHA256 = "78a77e267c2334ae69b8fdc6872d8b567f1674a6a22b91a7ff02c7fb5f781a46"
 
 # The identity snapshot: every file of these kinds that names the product,
 # kept aside for the step that used to rewrite the name, and put back by
@@ -137,6 +137,15 @@ def validate(repo: Path) -> None:
         ("frame/src/features/newtab/components/Season.svelte", "drawBursts"),
         ("frame/src/shared/ui/Splash/SplashMovie.svelte", "pull-back"),
         ("crates/zephium-app/src/translate.rs", "WebTranslator"),
+        # The v35 marks: the Solar icon set the buttons draw, the top tab
+        # bar the window reserves a band for, the motion kit, the media
+        # session the player also listens to, and the greetings' wardrobe.
+        ("frame/src/shared/ui/Icon/d2-icons.ts", "icons.d2studio.dev"),
+        ("frame/src/features/tabs/components/TopTabs.svelte", "toptabs"),
+        ("frame/src/styles/motion-kit.css", "fa-glow-ring"),
+        ("crates/zephium-engine/src/host/media.rs", "carries its media only as a session"),
+        ("frame/src/features/newtab/lib/greeting.ts", "greeting_night_14"),
+        ("crates/zephium-core/src/preferences.rs", "ui.tabs-layout"),
     ]
     for rel, needle in checks:
         path = repo / rel
