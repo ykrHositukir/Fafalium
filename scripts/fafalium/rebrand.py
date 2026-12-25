@@ -41,7 +41,7 @@ PINNED_UPSTREAM = "ce4a2e38f6b5414f2fa76ecd7bde0b642957166f"
 
 # Where the fork patch lives. The patch is the fork's single source of truth.
 PATCH_URL = "https://fafalium-patch-hn54.zai-ai.site/fafalium.patch"
-PATCH_SHA256 = "562444c7dfb0012f2e475639586d6da6553f5217c1a8de39ef0f257d5c1626aa"
+PATCH_SHA256 = "5a1d4e2f6a696a90104fe5a195b3302b9be713d604637d39cf4be065dd9bc095"
 
 # The identity snapshot: every file of these kinds that names the product,
 # kept aside for the step that used to rewrite the name, and put back by
@@ -146,6 +146,13 @@ def validate(repo: Path) -> None:
         ("crates/zephium-engine/src/host/media.rs", "carries its media only as a session"),
         ("frame/src/features/newtab/lib/greeting.ts", "greeting_night_14"),
         ("crates/zephium-core/src/preferences.rs", "ui.tabs-layout"),
+        # The v36 marks: the Discord presence a friend's profile shows while
+        # the person browses, and the switch in settings that turns it off.
+        ("desktop/src/discord_rpc.rs", "Browsing now."),
+        ("crates/zephium-core/src/preferences.rs", "discord.rpc"),
+        # The v37 marks: the showcase bench that photographs the browser's
+        # own walk around itself, the thirty numbered frames of the README.
+        ("frame/src/app/browser/tests/Showcase36.component.test.ts", "showcase36"),
     ]
     for rel, needle in checks:
         path = repo / rel
