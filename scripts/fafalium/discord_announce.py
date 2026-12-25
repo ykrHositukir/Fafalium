@@ -28,47 +28,50 @@ API = "https://discord.com/api/v10"
 USER_AGENT = "Fafalium-Announcer (https://github.com/ykrHositukir/Fafalium)"
 BRAND_COLOR = 0x58A6FF
 MAX_ITEMS = 8
+MAX_ITEM_CHARS = 180
 
 
-def lines_of(body: str) -> list[str]:
-    """Up to MAX_ITEMS non-empty, meaningful lines of the release notes."""
-    picked: list[str] = []
+def highlights(body: str) -> list[str]:
+    """The release's bullet points as plain words: markdown links collapse to
+    their labels, "by @someone" credits drop away, and "Full changelog" lines
+    are skipped — the same treatment the browser's own update notice gives."""
+    items: list[str] = []
     for line in body.splitlines():
-        text = line.strip()
-        if not text or text.startswith(("#", "---")):
+        stripped = line.strip()
+        for prefix in ("- ", "* ", "• "):
+            if stripped.startswith(prefix):
+                stripped = stripped[len(prefix):]
+                break
+        else:
             continue
-        text = text.lstrip("-*").strip()
-        text = text.replace("**", "")
-        if len(text) > 160:
-            text = text[:157].rstrip() + "…"
-        picked.append(text)
-        if len(picked) == MAX_ITEMS:
+        stripped = stripped.split(" by @", 1)[0]
+        words = []
+        rest = stripped
+        while rest:
+            opening = rest.find("[")
+            if opening < 0:
+                words.append(rest)
+                break
+            label_end = rest.find("](", opening)
+            closing = rest.find(")", label_end)
+            if label_end < 0 or closing < 0:
+                words.append(rest[opening:])
+                break
+            words.extend((rest[:opening], rest[opening + 1:label_end]))
+            rest = rest[closing + 1:]
+        item = "".join(words).strip()
+        if item and not item.lower().startswith("full changelog"):
+            suffix = "…" if len(item) > MAX_ITEM_CHARS else ""
+            items.append(item[:MAX_ITEM_CHARS] + suffix)
+        if len(items) == MAX_ITEMS:
             break
-    return picked
+    return items
 
 
-def payload(tag: str, name: str, url: str, body: str) -> dict:
-    at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    embed = {
-        "title": f"{name or tag}",
-        "url": url,
-        "description": "\n".join(lines_of(body)) or "*（リリースノートは空です）*",
-        "color": BRAND_COLOR,
-        "footer": {"text": "Fafalium — a browser of one's own"},
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "fields": [
-            {"name": "バージョン", "value": f"`{tag}`", "inline": True},
-            {"name": "投稿時刻", "value": at, "inline": True},
-            {"name": "リリースページ", "value": url},
-        ],
-    }
-    return {"content": "**Fafalium の新しいリリースが公開されました**", "embeds": [embed]}
-
-
-def post(data: dict, token: str, channel: str) -> int:
+def post(url: str, payload: dict, token: str) -> dict:
     request = urllib.request.Request(
-        f"{API}/channels/{channel}/messages",
-        data=json.dumps(data).encode(),
+        url,
+        data=json.dumps(payload).encode(),
         headers={
             "Authorization": f"Bot {token}",
             "Content-Type": "application/json",
@@ -77,44 +80,58 @@ def post(data: dict, token: str, channel: str) -> int:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=15) as answer:
-            return answer.status
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.loads(response.read() or b"{}")
     except urllib.error.HTTPError as error:
+        # A 429 carries a retry_after in its body; one polite retry is plenty.
         if error.code == 429:
-            retry = float(error.headers.get("Retry-After", "2") or 2)
-            time.sleep(min(retry, 10))
-            with urllib.request.urlopen(request, timeout=15) as answer:
-                return answer.status
+            retry = json.loads(error.read() or b"{}").get("retry_after", 2)
+            time.sleep(float(retry) + 0.5)
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return json.loads(response.read() or b"{}")
         raise
 
 
 def main() -> int:
-    token = os.environ.get("DISCORD_TOKEN", "")
-    channel = os.environ.get("CHANNEL_ID", "")
-    tag = os.environ.get("RELEASE_TAG", "")
-    url = os.environ.get("RELEASE_URL", "")
-    name = os.environ.get("RELEASE_NAME", "")
-    body = os.environ.get("RELEASE_BODY", "")
-    missing = [
-        label
-        for label, value in (
-            ("DISCORD_TOKEN", token),
-            ("CHANNEL_ID", channel),
-            ("RELEASE_TAG", tag),
-            ("RELEASE_URL", url),
-        )
-        if not value
-    ]
-    if missing:
-        print(f"missing environment: {', '.join(missing)}", file=sys.stderr)
-        return 1
-    data = payload(tag, name, url, body)
+    token = os.environ.get("DISCORD_TOKEN", "").strip()
+    channel = os.environ.get("CHANNEL_ID", "").strip()
+    tag = os.environ.get("RELEASE_TAG", "").strip()
+    name = os.environ.get("RELEASE_NAME", "").strip() or tag
+    url = os.environ.get("RELEASE_URL", "").strip()
+    body = os.environ.get("RELEASE_BODY", "") or ""
     if os.environ.get("DRY_RUN") == "1":
-        print(json.dumps(data, ensure_ascii=False, indent=2))
+        token = token or "dry-run"
+        channel = channel or "000000000000000000"
+        tag = tag or "fafalium-v0.0.0-test"
+    if not token or not channel:
+        print("discord_announce: DISCORD_TOKEN and CHANNEL_ID are required", file=sys.stderr)
+        return 1
+    if not tag:
+        print("discord_announce: no release context; nothing to announce", file=sys.stderr)
+        return 1
+    version = tag.removeprefix("fafalium-v").removeprefix("v") or name
+    items = highlights(body)
+    lines = [f"Fafalium **{version}** がリリースされました。", ""]
+    if items:
+        lines.extend(f"- {item}" for item in items)
+        lines.append("")
+    lines.append(f"リリースページ: {url}" if url else "リリースページはリポジトリをご覧ください。")
+    embed = {
+        "title": f"Fafalium {version}",
+        "description": "\n".join(lines)[:4096],
+        "color": BRAND_COLOR,
+        "footer": {"text": "Fafalium update announcements"},
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    if url:
+        embed["url"] = url
+    payload = {"embeds": [embed], "allowed_mentions": {"parse": []}}
+    if os.environ.get("DRY_RUN") == "1":
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
-    status = post(data, token, channel)
-    print(f"posted: {status}")
-    return 0 if status in (200, 201) else 1
+    message = post(f"{API}/channels/{channel}/messages", payload, token)
+    print(f"discord_announce: posted message {message.get('id', '?')} to {channel}")
+    return 0
 
 
 if __name__ == "__main__":
