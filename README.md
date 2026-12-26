@@ -54,17 +54,21 @@ second says what its page weighs, in the column or on the strip.
 </table>
 
 **And the rest of the cabin work:** a translator panel with the engine of
-your choosing; the kept sites' edges — a colour of your choosing or a
-travelling rainbow, washed as thin as you like, dressed from the tile's own
-right-click; a music HUD that rides over the page when something plays in
-the background; the puzzle's own panel of every Google extension; a profile
-foot that wears the person's photo; a private window that names itself;
-**a Discord presence** — About → one switch, and your Discord profile says
-you are browsing with Fafalium, with a GitHub button and nothing else sent;
-the start page's sixteen widgets and their sizes as a real settings page;
-backup schedule, archive list, restore and export; the Solar icon set
-across every button; a motion kit of rises, springs and glow rings; a
-version line of its own (`0.1.5`).
+your choosing that now translates **the whole page** — the tab in front,
+read block by block and laid out to read, original one switch away; the
+kept sites' edges — a colour of your choosing or a travelling rainbow (one
+full turn every 3.5 seconds), washed as thin as you like, dressed from the
+tile's own right-click; a music HUD that rides over the page when something
+plays in the background; the puzzle's own panel of every Google extension;
+a profile foot that wears the person's photo; a private window that names
+itself; **a Discord presence** — About → one switch, and your Discord
+profile says you are browsing with Fafalium, with a GitHub button and
+nothing else sent; the start page's twenty-nine widgets — the clock, the
+dials, the timer, the pomodoro, the year's progress, the moon, the
+project's house on GitHub — as a real settings page; backup schedule,
+archive list, restore and export; the Solar icon set across every button; a
+motion kit of rises, springs and glow rings; a version line of its own
+(`0.3.0-pre.3`).
 
 ## 📸 A look around
 
@@ -96,12 +100,23 @@ version line of its own (`0.1.5`).
 | *About, with the Discord switch* | *Backup schedule and archive* |
 | ![Work](https://fafalium-patch-hn54.zai-ai.site/img/30-work-mode.png) | ![Windows](https://fafalium-patch-hn54.zai-ai.site/img/29-windows-chrome.png) |
 | *Work's switch in the column's head* | *Windows over Mica* |
+| ![The page translated](https://fafalium-patch-hn54.zai-ai.site/img/31-page-translate.png) | ![The board](https://fafalium-patch-hn54.zai-ai.site/img/32-widgets-board.png) |
+| *The whole page, translated to read* | *The board: progress, the moon, GitHub* |
 
 ## 📥 Downloads
 
-- **Releases** — the draft `vX.Y.Z` releases hold `Fafalium-Setup-x64.exe`
-  (Windows 11 x64, NSIS, unsigned) with its SHA-256 beside it:
-  [releases](https://github.com/ykrHositukir/Fafalium/releases)
+- **Releases** — every build publishes a real release holding
+  `Fafalium-Setup-x64.exe` (Windows 11 x64, NSIS, unsigned) with the
+  changelog's own section as its notes:
+  [releases](https://github.com/ykrHositukir/Fafalium/releases). The
+  current series is the **0.3.0 pre-releases**, on the way to the stable
+  `0.3.0`.
+- **Discord** — each release is explained in the project's channel the
+  moment it goes out: the version, the changelog's bullets, and the link.
+  Nothing interactive; just the news. And when an update has been
+  downloaded and waits for the next relaunch, the browser's own update
+  bell rings the same channel — once per release, straight from the
+  updater.
 
 Installers are unsigned while code signing is arranged; Windows SmartScreen
 will ask before the first run.
@@ -119,7 +134,10 @@ ships it.
 The build itself is wrapped so that a failure is never a mystery: the
 frontend build and the release compile each report into the check run's own
 annotations, with the compiler's error lines, when the log is too large to
-show.
+show. A build that passes publishes a real release — never a draft — and
+the Discord announce workflow tells the channel what changed the moment it
+is out. Releases are irregular on purpose: they go out when there is
+something to ship.
 
 ```bash
 # build the same tree by hand
@@ -136,22 +154,25 @@ pnpm --dir desktop tauri build --bundles nsis   # the installer
 
 | Mark | Where |
 |---|---|
-| Version line `0.1.5` | `desktop/Cargo.toml` |
+| Version line `0.3.0-pre.3` | `desktop/Cargo.toml` |
 | The agent | `desktop/src/hoshikun.rs`, `frame/src/features/tools/…/HoshikunView.svelte` |
 | The agent's engine | `frame/src/features/hoshikun-search/`, `crates/zephium-core/src/search.rs` |
-| The translator | `frame/src/features/tools/…/TranslateView.svelte`, `crates/zephium-app/src/translate.rs` |
+| The translator · the page branch | `frame/src/features/tools/…/TranslateView.svelte`, `frame/src/domain/translate/page.ts`, `crates/zephium-app/src/translate.rs` |
 | The sunset start page | `frame/src/shared/pixel/`, `frame/src/features/newtab/` |
 | The seasons over it | `frame/src/features/newtab/components/Season.svelte` |
 | The launch movie | `frame/src/shared/ui/Splash/SplashMovie.svelte` |
 | Vertical tabs · the top bar | `frame/src/features/tabs/components/VerticalTabs.svelte`, `…/TopTabs.svelte` |
 | What a page weighs | `SampleTabMemory` + `tab_memory` in `crates/zephium-app/src/api.rs`, `…/TabRow.svelte` |
-| The edges and the rainbow | `frame/src/features/essentials/lib/edges.ts` |
+| The edges and the rainbow (3.5 s a turn) | `frame/src/features/essentials/lib/edges.ts`, `…/EssentialTile.svelte` |
 | The music HUD | `frame/src/features/media/components/MediaPlayer.svelte` |
 | The extensions HUD | `frame/src/features/extensions/components/ExtensionsHud.svelte` |
 | The profile foot | `frame/src/features/account/components/AccountButton.svelte` |
 | The Discord presence | `desktop/src/discord_rpc.rs` (the switch: Settings → About) |
+| The update bell | `desktop/src/discord_notice.rs` (once per release, from the updater) |
+| The painted scenes' tokens | `frame/src/styles/tokens/paint.css` |
 | The icon set | `frame/src/shared/ui/Icon/d2-icons.ts` |
 | The motion kit | `frame/src/styles/motion-kit.css` |
+| The board's new figures | `…/widgets/ProgressWidget.svelte`, `…/MoonWidget.svelte`, `…/GithubWidget.svelte` |
 | Backup & widget settings | `frame/src/features/settings/components/sections/` |
 
 Licensing and source provenance live in `NOTICE.md` inside the source tree.
