@@ -9,7 +9,7 @@ that shares anyone's rate limits.
 Environment:
   DISCORD_TOKEN   the announcement bot's token (the workflow's secret)
   CHANNEL_ID      the channel to post into
-  RELEASE_TAG     the release's tag name, e.g. fafalium-v0.1.5-build.42
+  RELEASE_TAG     the release's tag name, e.g. fafalium-v0.3.0-pre.3-build.42
   RELEASE_NAME    the release's title
   RELEASE_URL     the release's page URL
   RELEASE_BODY    the release notes, as markdown
@@ -18,6 +18,7 @@ Environment:
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -109,7 +110,9 @@ def main() -> int:
     if not tag:
         print("discord_announce: no release context; nothing to announce", file=sys.stderr)
         return 1
-    version = tag.removeprefix("fafalium-v").removeprefix("v") or name
+    # The build number is the pipeline's own bookkeeping; the person reads
+    # the version.
+    version = re.sub(r"-build\.\d+$", "", tag.removeprefix("fafalium-v").removeprefix("v")) or name
     items = highlights(body)
     lines = [f"Fafalium **{version}** がリリースされました。", ""]
     if items:
