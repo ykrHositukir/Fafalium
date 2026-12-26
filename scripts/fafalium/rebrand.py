@@ -6,15 +6,17 @@ in one patch, kept at PATCH_URL. This script resets the checkout to the
 commit the patch is written against, proves the patch by its SHA-256, and
 applies it. After it runs, the tree IS the Fafalium source.
 
-On a build runner (GITHUB_RUN_NUMBER set) it also gives this build its own
-version, so installing the setup over an existing install upgrades it in
-place instead of meeting a maintenance page, and it takes a snapshot of
-the identity files — every file that names the product — because the pipeline's
-next step historically rewrote app.fafalium back to app.zephium "for the
-build check", an era the tree has long outgrown. The snapshot is put back
-byte for byte by generate_brand_assets.py, which runs after that step, so
-the built browser keeps its own name and its own data directory, never
-sharing one with Zephium.
+It also takes a snapshot of the identity files — every file that names the
+product — because the pipeline's next step historically rewrote app.fafalium
+back to app.zephium "for the build check", an era the tree has long
+outgrown. The snapshot is put back byte for byte by
+generate_brand_assets.py, which runs after that step, so the built browser
+keeps its own name and its own data directory, never sharing one with
+Zephium.
+
+The tree's own version is the build's version; the run's number rides along
+only in the release tag, so installing a newer release over an older one
+still upgrades it in place.
 
 Usage:
   python3 rebrand.py --repo /path/to/zephium-checkout [--upstream-sha SHA]
@@ -41,7 +43,7 @@ PINNED_UPSTREAM = "ce4a2e38f6b5414f2fa76ecd7bde0b642957166f"
 
 # Where the fork patch lives. The patch is the fork's single source of truth.
 PATCH_URL = "https://fafalium-patch-hn54.zai-ai.site/fafalium.patch"
-PATCH_SHA256 = "5a1d4e2f6a696a90104fe5a195b3302b9be713d604637d39cf4be065dd9bc095"
+PATCH_SHA256 = "b0ca9aab4573889367170491c13ebf29b7fa5b7c970744c6264a240e5af6d05f"
 
 # The identity snapshot: every file of these kinds that names the product,
 # kept aside for the step that used to rewrite the name, and put back by
@@ -113,7 +115,7 @@ def validate(repo: Path) -> None:
     """Prove the tree is the fork: the version line, the agent, the marks
     that only the patch carries."""
     checks = [
-        ("desktop/Cargo.toml", 'version = "0.1.5"'),
+        ("desktop/Cargo.toml", 'version = "0.3.0-pre.3"'),
         ("desktop/src/hoshikun.rs", "The Hoshikun agent"),
         ("frame/src/features/tabs/components/VerticalTabs.svelte", "vertical-tabs"),
         ("frame/src/features/settings/components/sections/BackupPage.svelte", "backup-entry"),
@@ -151,8 +153,19 @@ def validate(repo: Path) -> None:
         ("desktop/src/discord_rpc.rs", "Browsing now."),
         ("crates/zephium-core/src/preferences.rs", "discord.rpc"),
         # The v37 marks: the showcase bench that photographs the browser's
-        # own walk around itself, the thirty numbered frames of the README.
+        # own walk around itself, the numbered frames of the README.
         ("frame/src/app/browser/tests/Showcase36.component.test.ts", "showcase36"),
+        # The v38 marks: the page the translator reads whole and lays out as
+        # a reading, the board's three new figures, the rainbow's own pace
+        # (one full turn every 3.5 seconds), the update bell that rings the
+        # channel when a download waits, and the painted scenes' token sheet.
+        ("frame/src/domain/translate/page.ts", "readPageOutline"),
+        ("frame/src/features/tools/components/previews/TranslateView.svelte", "translate-reader"),
+        ("frame/src/features/newtab/components/widgets/MoonWidget.svelte", "SYNODIC"),
+        ("frame/src/features/newtab/components/widgets/ProgressWidget.svelte", "widget_progress_day"),
+        ("frame/src/features/essentials/components/EssentialTile.svelte", "3.5s linear infinite"),
+        ("desktop/src/discord_notice.rs", "updates.discord-announced"),
+        ("frame/src/styles/tokens/paint.css", "--paint-edge-stops"),
     ]
     for rel, needle in checks:
         path = repo / rel
@@ -230,51 +243,18 @@ def restore_identity(repo: Path) -> bool:
 
 
 def build_version(repo: Path) -> None:
-    """Give this build its own version, from the run's own number. Every
-    build is then the newest one there is, so installing the setup over an
-    existing install upgrades it in place instead of meeting a page that
-    offers nothing but Uninstall."""
+    """The tree's own version is the build's version: the version is the
+    person's word, not the pipeline's. The run's number rides along in the
+    release tag (`fafalium-v<version>-build.<N>`), so a newer release still
+    upgrades an older one in place; renumbering every build is retired."""
     number = os.environ.get("GITHUB_RUN_NUMBER", "").strip()
-    if not number.isdigit():
-        print("[version] no run number in the environment; the tree keeps its own version")
-        return
-    next_version = f"0.1.{number}"
-
-    # The package's own version: the first `version = "…"` of the [package]
-    # section, before any other section begins.
     cargo = repo / "desktop" / "Cargo.toml"
-    lines = cargo.read_text(encoding="utf-8").splitlines(keepends=True)
-    in_package = False
-    bumped_package = False
-    for index, line in enumerate(lines):
-        if line.startswith("["):
-            in_package = line.strip() == "[package]"
-            continue
-        if in_package and not bumped_package and re.match(r'^version = "', line):
-            lines[index] = f'version = "{next_version}"\n'
-            bumped_package = True
-            break
-    if not bumped_package:
-        raise SystemExit("[version] could not find the package version line")
-    cargo.write_text("".join(lines), encoding="utf-8")
-
-    # The lock's word about the same package, so the build never has to
-    # decide for itself whether the lock is stale.
-    lock = repo / "Cargo.lock"
-    if lock.exists():
-        lock_lines = lock.read_text(encoding="utf-8").splitlines(keepends=True)
-        at = None
-        for index, line in enumerate(lock_lines):
-            if line.strip() == 'name = "zephium-desktop"':
-                at = index
-                break
-        if at is not None:
-            for index in range(at + 1, min(at + 6, len(lock_lines))):
-                if re.match(r'^version = "', lock_lines[index]):
-                    lock_lines[index] = f'version = "{next_version}"\n'
-                    break
-        lock.write_text("".join(lock_lines), encoding="utf-8")
-    print(f"[version] this build is {next_version}")
+    for line in cargo.read_text(encoding="utf-8").splitlines():
+        if line.startswith("version = "):
+            version = line.split('"')[1]
+            print(f"[version] this build is {version} (run {number or '—'})")
+            return
+    raise SystemExit("[version] could not find the package version line")
 
 
 def main() -> None:
