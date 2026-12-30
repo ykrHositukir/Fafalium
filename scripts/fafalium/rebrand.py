@@ -23,6 +23,10 @@ Usage:
 
 The old string-sweep rebrand is retired: the patch already carries every
 rebrand change, so there is nothing left to sweep.
+
+While the repository carries the PUBLISH-BETA flag, this script instead
+runs the beta publisher (.github/scripts/publish_beta.py) and stops the
+pipeline: the flag asks for a release, not a build.
 """
 from __future__ import annotations
 
@@ -257,11 +261,36 @@ def build_version(repo: Path) -> None:
     raise SystemExit("[version] could not find the package version line")
 
 
+def publish_flagged(root: Path) -> int:
+    """The PUBLISH-BETA flag is on: run the beta publisher instead of the
+    import. It publishes the newest 0.3.0-pre.3 draft - the one the previous
+    run built from this very patch - as the public v0.3.0-beta, attaches
+    the patch and its checksum, clears the leftover drafts, and takes the
+    flag away from main."""
+    publisher = root / ".github" / "scripts" / "publish_beta.py"
+    if not publisher.exists():
+        print("[publish] no publisher at .github/scripts/publish_beta.py")
+        return 1
+    result = subprocess.run([sys.executable, str(publisher)], cwd=str(root))
+    return result.returncode
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", default=".", help="path to the Zephium checkout")
     parser.add_argument("--upstream-sha", default="", help="ignored; the patch pins its own commit")
     args = parser.parse_args()
+
+    # The seed checkout's own root: where this script, the publisher, and
+    # the PUBLISH-BETA flag all live.
+    root = Path(__file__).resolve().parents[2]
+    if (root / "PUBLISH-BETA").exists():
+        print("[import] PUBLISH-BETA flag present: publishing instead of importing")
+        code = publish_flagged(root)
+        # Either way the pipeline stops here: a publish run builds nothing,
+        # and the next push - with the flag gone - imports and builds again.
+        raise SystemExit(code if code else 1)
+
     repo = Path(args.repo).resolve()
     if not (repo / "desktop/tauri.conf.json").exists():
         raise SystemExit(f"[import] not a Zephium checkout: {repo}")
