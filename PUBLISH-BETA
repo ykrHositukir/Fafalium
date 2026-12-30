@@ -1,0 +1,11 @@
+# PUBLISH-BETA
+
+Publish the newest 0.3.0-pre.3 draft as the public v0.3.0-beta release:
+bilingual notes, prerelease, Latest, fafalium.patch + PATCH.sha attached,
+and the leftover drafts cleared.
+
+When this file is present, rebrand.py - the bootstrap workflow's import
+step - runs .github/scripts/publish_beta.py instead of the import, and the
+pipeline stops there: no build, no new draft. The publisher deletes this
+flag from main once the beta is out, so the next push goes back to
+importing and building.
