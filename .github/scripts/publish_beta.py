@@ -212,7 +212,7 @@ def download(url: str, token: str = "", timeout: int = 600) -> bytes:
 
 def upload_asset(token: str, upload_url: str, name: str, content: bytes, content_type: str) -> None:
     url = upload_url.replace("{?name,label}", "") + "?name=" + name
-    req = urllib.request.Request(url, method="POST, data=content)
+    req = urllib.request.Request(url, method="POST", data=content)
     req.add_header("Authorization", "Bearer " + token)
     req.add_header("Content-Type", content_type)
     try:
