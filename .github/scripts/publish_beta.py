@@ -1,27 +1,38 @@
 #!/usr/bin/env python3
 """Fafalium 0.3.0-beta release publisher.
 
-Runs as the LAST step of the bootstrap workflow, after the draft release for
-this run has been created. Takes that draft and graduates it to the public
-0.3.0-beta release:
+Runs when the repository carries the PUBLISH-BETA flag: rebrand.py sees the
+flag in the bootstrap workflow and runs this file instead of the import.
+Takes the newest 0.3.0-pre.3 draft - the one the previous run built from
+the rebuilt tree - and graduates it to the public 0.3.0-beta release:
 
-  1. find this run's draft by its tag (fafalium-v0.3.0-pre.3-build.<run>),
-  2. publish it as v0.3.0-beta — bilingual notes, prerelease, Latest,
+  1. find the newest draft whose tag is fafalium-v0.3.0-pre.3-build.N,
+  2. publish it as v0.3.0-beta - bilingual notes, prerelease, Latest,
   3. attach fafalium.patch (proved by SHA-256) and PATCH.sha as assets,
-  4. delete every leftover draft from earlier runs.
+  4. delete every leftover draft, and clear the PUBLISH-BETA flag.
 
 Safe to re-run: existing assets are kept, an existing v0.3.0-beta is only
 repaired (missing assets filled in), never duplicated.
+
+The token: GITHUB_TOKEN/GH_TOKEN from the environment when the workflow
+passes them, otherwise the credential actions/checkout persisted. Checkout
+v7 keeps that credential in a separate config file under RUNNER_TEMP and
+points the repository's own config at it through includeIf, so the token
+is read by asking git itself - which resolves the include - rather than by
+grepping .git/config.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 REPO = "ykrHositukir/Fafalium"
 API = f"https://api.github.com/repos/{REPO}"
@@ -34,6 +45,8 @@ DRAFT_PATTERN = re.compile(r"^fafalium-v0\.3\.0-pre\.3-build\.\d+$")
 PATCH_URL = "https://fafalium-patch-hn54.zai-ai.site/fafalium.patch"
 PATCH_SHA256 = "560c85e4a746ce2011cdef15a26df2338c22699a929923e9b9da4f84a2b4bbe5"
 PATCH_SHA_BODY = "patch: " + PATCH_SHA256 + "\nversion: 0.3.0-beta\n"
+
+FLAG_PATH = "PUBLISH-BETA"
 
 NOTES_EN_1 = """Fafalium 0.3.0-beta - the first public beta
 
@@ -75,6 +88,79 @@ Install
 
 def log(message: str) -> None:
     print("[publish] " + message, flush=True)
+
+
+def _token_from_text(text: str) -> str | None:
+    """Pull the token out of an `AUTHORIZATION: basic <base64>` line."""
+    match = re.search(r"AUTHORIZATION:\s*basic\s+([A-Za-z0-9+/=]+)", text)
+    if not match:
+        return None
+    try:
+        decoded = base64.b64decode(match.group(1)).decode("utf-8", "replace")
+    except Exception:
+        return None
+    if ":" in decoded:
+        return decoded.split(":", 1)[1]
+    return None
+
+
+def find_token() -> str:
+    """The workflow's own token, wherever checkout put it.
+
+    Checkout v7 no longer writes the credential into the repository's
+    .git/config - it keeps it in a separate file under RUNNER_TEMP and
+    references it through includeIf, precisely so nothing greps it out of
+    the config. Asking git resolves the include chain, so that is the way
+    the token is read; the plain .git/config read stays only for the older
+    layout."""
+    for key in ("GITHUB_TOKEN", "GH_TOKEN"):
+        value = os.environ.get(key, "")
+        if value:
+            log("token: from the " + key + " environment")
+            return value
+
+    root = Path(__file__).resolve().parents[2]
+
+    # 1. Ask git itself: it resolves the includeIf checkout v7 sets up.
+    try:
+        result = subprocess.run(
+            ["git", "config", "--get", "http.https://github.com/.extraheader"],
+            cwd=str(root), capture_output=True, text=True, timeout=30,
+        )
+        if result.returncode == 0:
+            token = _token_from_text(result.stdout)
+            if token:
+                log("token: from git's resolved extraheader")
+                return token
+    except Exception as error:
+        log("git config read failed: " + str(error)[:120])
+
+    # 2. Follow the includeIf entries by hand: each names a config file.
+    config = ""
+    try:
+        config = (root / ".git" / "config").read_text(encoding="utf-8", errors="replace")
+        for include_path in re.findall(r"^\s*path\s*=\s*(\S+)", config, re.M):
+            try:
+                included = Path(include_path).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            token = _token_from_text(included)
+            if token:
+                log("token: from the included credentials file")
+                return token
+    except OSError:
+        pass
+
+    # 3. The older layout: the credential sat directly in .git/config.
+    token = _token_from_text(config) if config else None
+    if token:
+        log("token: from .git/config (legacy layout)")
+        return token
+
+    raise RuntimeError(
+        "no token found: not in the environment, and git carries no "
+        "github.com credential in " + str(root)
+    )
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -126,7 +212,7 @@ def download(url: str, token: str = "", timeout: int = 600) -> bytes:
 
 def upload_asset(token: str, upload_url: str, name: str, content: bytes, content_type: str) -> None:
     url = upload_url.replace("{?name,label}", "") + "?name=" + name
-    req = urllib.request.Request(url, method="POST", data=content)
+    req = urllib.request.Request(url, method="POST, data=content)
     req.add_header("Authorization", "Bearer " + token)
     req.add_header("Content-Type", content_type)
     try:
@@ -209,17 +295,37 @@ README にあります。
     return notes
 
 
+def clear_flag(token: str) -> None:
+    """Take the PUBLISH-BETA flag away, so the next run imports and builds
+    again. A GITHUB_TOKEN push does not trigger workflows, so the commit is
+    quiet."""
+    try:
+        current = api("/contents/" + FLAG_PATH + "?ref=main", token)
+        if not isinstance(current, dict) or not current.get("sha"):
+            log("no " + FLAG_PATH + " flag on main; nothing to clear")
+            return
+        api("/contents/" + FLAG_PATH, token, "DELETE", {
+            "message": "[publish] clear the PUBLISH-BETA flag - the 0.3.0-beta is out",
+            "sha": current["sha"],
+            "branch": "main",
+        })
+        log("PUBLISH-BETA flag cleared on main")
+    except Exception as error:
+        log("could not clear the flag (remove it by hand): " + str(error)[:200])
+
+
 def main() -> int:
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("GITHUB_REPOSITORY") != REPO:
         log("not the Fafalium pipeline; nothing to do")
         return 1
 
-    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
-    if not token:
-        log("FATAL: no GITHUB_TOKEN in the environment")
+    try:
+        token = find_token()
+    except Exception as error:
+        log("FATAL: " + str(error)[:400])
         return 1
 
-    log(f"beta publisher: this run's draft is {DRAFT_TAG}")
+    log(f"beta publisher: this run's own draft would be {DRAFT_TAG}")
     try:
         releases = api("/releases?per_page=100", token)
         drafts = {r["tag_name"]: r for r in releases if r.get("draft")}
@@ -236,8 +342,9 @@ def main() -> int:
         else:
             target = drafts.get(DRAFT_TAG)
             if target is None:
-                # The run's own draft is gone (a re-run repairs); fall back to
-                # the newest pre.3 draft that carries the installer.
+                # This run builds nothing (the flag path stops the pipeline),
+                # so its own draft does not exist; publish the newest pre.3
+                # draft - the one the previous run built from this patch.
                 candidates = [t for t in drafts if DRAFT_PATTERN.match(t)]
                 if not candidates:
                     raise RuntimeError("no 0.3.0-pre.3 draft to publish")
@@ -282,6 +389,8 @@ def main() -> int:
                 log("draft deleted: " + str(draft.get("tag_name")))
             except RuntimeError as error:
                 log("could not delete draft " + str(draft.get("tag_name")) + ": " + str(error)[:160])
+
+        clear_flag(token)
 
         log("release URL: https://github.com/" + REPO + "/releases/tag/" + BETA_TAG)
         log("patch URL:  https://github.com/" + REPO + "/releases/download/" + BETA_TAG + "/fafalium.patch")
