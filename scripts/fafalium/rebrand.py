@@ -1,374 +1,280 @@
 #!/usr/bin/env python3
-"""Fafalium one-shot release publisher (temporary rebrand.py replacement).
+"""Fafalium import v3: bring a Zephium checkout to the fork's whole self.
 
-This file temporarily replaces scripts/fafalium/rebrand.py on main so that
-the bootstrap workflow - which runs it with the repository's own
-GITHUB_TOKEN persisted by the seed checkout - publishes the newest
-0.3.0-pre.3 draft as v0.3.0-beta:
+The fork's entire source — every feature, fix, rebrand and addition — lives
+in one patch, kept at PATCH_URL. This script resets the checkout to the
+commit the patch is written against, proves the patch by its SHA-256, and
+applies it. After it runs, the tree IS the Fafalium source.
 
-  1. find the newest draft whose tag is fafalium-v0.3.0-pre.3-build.N
-     (guard: anything else and it refuses to touch anything),
-  2. publish it as v0.3.0-beta (bilingual notes, prerelease, Latest),
-  3. attach fafalium.patch (proved by SHA-256) and PATCH.sha as assets,
-  4. update PATCH.sha on main,
-  5. delete every leftover draft,
-  6. restore the real rebrand.py on main (GITHUB_TOKEN pushes do not
-     trigger workflows, so the restore is quiet), and
-  7. exit 1 so the pipeline stops here - no build, no new draft.
+It also takes a snapshot of the identity files — every file that names the
+product — because the pipeline's next step historically rewrote app.fafalium
+back to app.zephium "for the build check", an era the tree has long
+outgrown. The snapshot is put back byte for byte by
+generate_brand_assets.py, which runs after that step, so the built browser
+keeps its own name and its own data directory, never sharing one with
+Zephium.
 
-If anything fails it still tries to restore rebrand.py. Re-pushing this
-file retries safely (repair mode: it only fills in what is missing).
+The tree's own version is the build's version; the run's number rides along
+only in the release tag, so installing a newer release over an older one
+still upgrades it in place.
+
+Usage:
+  python3 rebrand.py --repo /path/to/zephium-checkout [--upstream-sha SHA]
+
+The old string-sweep rebrand is retired: the patch already carries every
+rebrand change, so there is nothing left to sweep.
 """
 from __future__ import annotations
 
-import base64
+import argparse
 import hashlib
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
-import urllib.error
 import urllib.request
 from pathlib import Path
 
-REPO = "ykrHositukir/Fafalium"
-API = f"https://api.github.com/repos/{REPO}"
-RAW = f"https://raw.githubusercontent.com/{REPO}"
+# The upstream commit the Fafalium patch is written against. Moving it
+# forward means regenerating the patch against the new tree.
+PINNED_UPSTREAM = "ce4a2e38f6b5414f2fa76ecd7bde0b642957166f"
 
-# The real rebrand.py: the commit that carries it and its git blob sha.
-RESTORE_SHA = "7b01e26c2062077aef37319ec4320070ce0b48e3"
-RESTORE_BLOB = "953458d4f9e49014eb6ff6965d63bd26ed8cfa82"
-
-BETA_TAG = "v0.3.0-beta"
-BETA_NAME = "Fafalium 0.3.0-beta"
-DRAFT_PATTERN = re.compile(r"^fafalium-v0\.3\.0-pre\.3-build\.\d+$")
-
+# Where the fork patch lives. The patch is the fork's single source of truth.
 PATCH_URL = "https://fafalium-patch-hn54.zai-ai.site/fafalium.patch"
-PATCH_SHA256 = "68afe2bdbdba9189688e3271c25c3719bbd03a2252dc58560fdf7213a26f00d6"
-PATCH_SHA_BODY = "patch: " + PATCH_SHA256 + "\nversion: 0.3.0-beta\n"
+PATCH_SHA256 = "560c85e4a746ce2011cdef15a26df2338c22699a929923e9b9da4f84a2b4bbe5"
 
-RESTORE_MSG = "[fafalium-bootstrap] restore rebrand.py after the one-shot beta publisher"
-PATCHSHA_MSG = "[fafalium-bootstrap] PATCH.sha: the 0.3.0-beta release (patch 68afe2bd...)"
-
-NOTES_EN_1 = """Fafalium 0.3.0-beta - the first public beta
-
-Fafalium is a browser of one's own: Zephium's engine room - Tauri 2 + Wry
-over the platform's native webview - carrying Fafalium's own cabin work.
-This beta is the 0.3.0-pre.3 feature set, graduated to beta on the way to
-the stable 0.3.0.
-
-Highlights
-- The start page is a place - a hand-drawn pixel landscape (the sunset lake
-  and the mountain) that follows the time of day, with snow, cherry
-  blossoms, fireworks and maple leaves in their seasons, and a launch movie
-  on the first window of every session.
-- The Hoshikun agent (Ctrl+Shift+A) - write what you want done; simple
-  requests run locally, everything else becomes a Python script the agent
-  composes, runs, streams and cleans up after. No API key.
-- Hoshikun(GPT) search - the agent's own engine in the engine menu; the
-  answer arrives as a real results page.
-- Tabs wherever you keep them - the sidebar column, a slim strip beside the
-  page, or a bar along the top; a row held for a second says what its page
-  weighs.
-- The translator - an engine of your choosing, and the whole-page branch
-  that lays the tab out to read, the original one switch away.
-- The board - twenty-nine widgets on the start page (clock, dials, timer,
-  pomodoro, the year's progress, the moon, the project's house on GitHub)
-  with a settings page of its own.
-- The kept sites' edges (a colour of your choosing or the travelling
-  rainbow, one turn every 3.5 seconds), the music HUD, the extensions
-  panel, the profile foot, a private window, Backup, the Solar icon set
-  and the motion kit.
-- A Discord presence (Settings -> About) and the update bell.
-
-Install
-- Download Fafalium-Setup-x64.exe below - Windows 11 x64, NSIS, unsigned
-  (SmartScreen will ask before the first run).
-- SHA-256 of the installer: """
+# The identity snapshot: every file of these kinds that names the product,
+# kept aside for the step that used to rewrite the name, and put back by
+# generate_brand_assets.py.
+IDENTITY_EXTENSIONS = {".json", ".toml", ".rs", ".hbs"}
+IDENTITY_DIR = ".fafalium-identity"
+IDENTITY_SKIP = {".git", "node_modules", "target", IDENTITY_DIR}
 
 
-def log(message: str) -> None:
-    print("[publish] " + message, flush=True)
+def run(command: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(command, cwd=cwd, capture_output=True, text=True)
 
 
-def find_token() -> str:
-    for key in ("GITHUB_TOKEN", "GH_TOKEN"):
-        value = os.environ.get(key, "")
-        if value:
-            return value
-    workspace = Path(os.environ.get("GITHUB_WORKSPACE", os.getcwd()))
-    for candidate in (workspace / ".git" / "config", Path.cwd() / ".git" / "config"):
-        try:
-            text = candidate.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+def reset_to_pinned(repo: Path) -> str:
+    """Bring the checkout to the commit the patch expects, whatever ref the
+    workflow cloned. A public upstream needs no credentials to fetch."""
+    current = run(["git", "rev-parse", "HEAD"], cwd=repo).stdout.strip()
+    if current == PINNED_UPSTREAM:
+        print(f"[import] already at the pinned commit {PINNED_UPSTREAM[:8]}")
+        # HEAD is right, but the working tree may not be pristine.
+        run(["git", "checkout", "--force", "HEAD"], cwd=repo)
+        run(["git", "clean", "-fdx"], cwd=repo)
+        return current
+    print(f"[import] resetting {current[:8]} -> {PINNED_UPSTREAM[:8]} (the patch's own commit)")
+    fetched = run(["git", "fetch", "origin", PINNED_UPSTREAM, "--depth", "1"], cwd=repo)
+    if fetched.returncode != 0:
+        raise SystemExit(
+            f"[import] cannot fetch the pinned commit {PINNED_UPSTREAM[:8]}: "
+            f"{fetched.stderr.strip()}"
+        )
+    checked = run(["git", "checkout", "--force", "FETCH_HEAD"], cwd=repo)
+    if checked.returncode != 0:
+        raise SystemExit(f"[import] checkout failed: {checked.stderr.strip()}")
+    # A force checkout can leave untracked files behind; clean them so the
+    # patch applies to a pristine tree.
+    run(["git", "clean", "-fdx"], cwd=repo)
+    return run(["git", "rev-parse", "HEAD"], cwd=repo).stdout.strip()
+
+
+def fetch_patch(target: Path) -> None:
+    """Download the fork patch and prove it is the one, by its SHA-256."""
+    print(f"[import] fetching the Fafalium patch from {PATCH_URL}")
+    with urllib.request.urlopen(PATCH_URL, timeout=120) as response:
+        body = response.read()
+    digest = hashlib.sha256(body).hexdigest()
+    if digest != PATCH_SHA256:
+        raise SystemExit(
+            f"[import] patch integrity failed: sha256 {digest} != {PATCH_SHA256}"
+        )
+    target.write_bytes(body)
+    print(f"[import] patch verified: {len(body)} bytes, sha256 {digest[:16]}…")
+
+
+def apply_patch(repo: Path, patch: Path) -> None:
+    """Apply the patch — the fork's whole self — to the pristine tree."""
+    for args in (["--check"], []):
+        result = subprocess.run(
+            ["git", "apply", "--binary", *args, str(patch)],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            raise SystemExit(f"[import] git apply {' '.join(args)} failed: {result.stderr.strip()}")
+    print("[import] the Fafalium patch applied: this tree is the fork's whole self")
+
+
+def validate(repo: Path) -> None:
+    """Prove the tree is the fork: the version line, the agent, the marks
+    that only the patch carries."""
+    checks = [
+        ("desktop/Cargo.toml", 'version = "0.3.0-pre.3"'),
+        ("desktop/src/hoshikun.rs", "The Hoshikun agent"),
+        ("frame/src/features/tabs/components/VerticalTabs.svelte", "vertical-tabs"),
+        ("frame/src/features/settings/components/sections/BackupPage.svelte", "backup-entry"),
+        ("frame/src/features/settings/components/sections/WidgetsPage.svelte", "WIDGET_KINDS"),
+        ("frame/messages/ja.json", "ほしくんエージェント"),
+        ("crates/zephium-core/src/commands.rs", 'Keys::same("CmdOrCtrl+Shift+A")'),
+        ("frame/src/features/hoshikun-search/components/HoshikunSearch.svelte", "Hoshikun(GPT)"),
+        ("frame/src/shared/pixel/palette.ts", "PALETTES"),
+        ("scripts/ci/annotate-build.mjs", "zephium-desktop"),
+        # The v33 marks: the third environment, the kept sites' edges, the
+        # lyrics, the blur, the note board's bounds.
+        ("crates/zephium-core/src/customize.rs", "note_board_allowed"),
+        ("frame/src/features/essentials/lib/edges.ts", "EDGE_COLOURS"),
+        ("frame/src/features/notes-board/components/NoteBoard.svelte", "note-board"),
+        ("frame/src/domain/appearance/custom-fonts.svelte.ts", "--font-sans"),
+        ("desktop/src/skill_import.rs", "raw.githubusercontent.com"),
+        # The v34 marks: the ask command through the agent's ChatGPT, the
+        # season over the start page, the launch movie, and the free engine
+        # the translate panel carries.
+        ("desktop/src/hoshikun.rs", "hoshikun_ask"),
+        ("frame/src/features/newtab/components/Season.svelte", "drawBursts"),
+        ("frame/src/shared/ui/Splash/SplashMovie.svelte", "pull-back"),
+        ("crates/zephium-app/src/translate.rs", "WebTranslator"),
+        # The v35 marks: the Solar icon set the buttons draw, the top tab
+        # bar the window reserves a band for, the motion kit, the media
+        # session the player also listens to, and the greetings' wardrobe.
+        ("frame/src/shared/ui/Icon/d2-icons.ts", "icons.d2studio.dev"),
+        ("frame/src/features/tabs/components/TopTabs.svelte", "top-tabs-list"),
+        ("frame/src/styles/motion-kit.css", "fa-glow-ring"),
+        ("crates/zephium-engine/src/host/media.rs", "carries its media only as a session"),
+        ("frame/src/features/newtab/lib/greeting.ts", "greeting_night_14"),
+        ("crates/zephium-core/src/preferences.rs", "ui.tabs-layout"),
+        # The v36 marks: the Discord presence a friend's profile shows while
+        # the person browses, and the switch in settings that turns it off.
+        ("desktop/src/discord_rpc.rs", "Browsing now."),
+        ("crates/zephium-core/src/preferences.rs", "discord.rpc"),
+        # The v37 marks: the showcase bench that photographs the browser's
+        # own walk around itself, the numbered frames of the README.
+        ("frame/src/app/browser/tests/Showcase36.component.test.ts", "showcase36"),
+        # The v38 marks: the page the translator reads whole and lays out as
+        # a reading, the board's three new figures, the rainbow's own pace
+        # (one full turn every 3.5 seconds), the update bell that rings the
+        # channel when a download waits, and the painted scenes' token sheet.
+        ("frame/src/domain/translate/page.ts", "readPageOutline"),
+        ("frame/src/features/tools/components/previews/TranslateView.svelte", "translate-reader"),
+        ("frame/src/features/newtab/components/widgets/MoonWidget.svelte", "SYNODIC"),
+        ("frame/src/features/newtab/components/widgets/ProgressWidget.svelte", "widget_progress_day"),
+        ("frame/src/features/essentials/components/EssentialTile.svelte", "3.5s linear infinite"),
+        ("desktop/src/discord_notice.rs", "updates.discord-announced"),
+        ("frame/src/styles/tokens/paint.css", "--paint-edge-stops"),
+    ]
+    for rel, needle in checks:
+        path = repo / rel
+        if not path.exists():
+            raise SystemExit(f"[import][FAIL] missing: {rel}")
+        if needle not in path.read_text(encoding="utf-8"):
+            raise SystemExit(f"[import][FAIL] {rel} does not contain {needle!r}")
+    print("[import] validation passed: the fork's marks are all in place")
+
+
+def identity_files(repo: Path) -> list[Path]:
+    """Every file the rewrite step would touch: of the kinds it reads, under
+    the directories it walks, naming the product."""
+    found: list[Path] = []
+    for path in sorted(repo.rglob("*")):
+        if not path.is_file():
             continue
-        match = re.search(r"AUTHORIZATION:\s*basic\s+([A-Za-z0-9+/=]+)", text)
-        if match:
-            try:
-                decoded = base64.b64decode(match.group(1)).decode("utf-8", "replace")
-            except Exception:
-                continue
-            if ":" in decoded:
-                return decoded.split(":", 1)[1]
-    raise RuntimeError("no GITHUB_TOKEN found (neither env nor persisted git config)")
+        if path.suffix.lower() not in IDENTITY_EXTENSIONS:
+            continue
+        if any(part in IDENTITY_SKIP for part in path.relative_to(repo).parts):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        if re.search(r"app\.fafalium", text, re.IGNORECASE):
+            found.append(path)
+    return found
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def http_error_302(self, req, fp, code, msg, headers):
-        return fp
-
-    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
-
-
-def api(path: str, token: str, method: str = "GET", data=None):
-    url = API + path
-    req = urllib.request.Request(url, method=method)
-    req.add_header("Authorization", "Bearer " + token)
-    req.add_header("Accept", "application/vnd.github+json")
-    body = None
-    if data is not None:
-        body = json.dumps(data).encode("utf-8")
-        req.add_header("Content-Type", "application/json")
-    try:
-        with urllib.request.urlopen(req, body, timeout=300) as response:
-            raw = response.read()
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", "replace")[:400]
-        raise RuntimeError(method + " " + url + " -> HTTP " + str(error.code) + ": " + detail) from error
-    if not raw:
-        return None
-    try:
-        return json.loads(raw)
-    except ValueError:
-        return raw
-
-
-def download(url: str, token: str = "", timeout: int = 600) -> bytes:
-    req = urllib.request.Request(url)
-    if token:
-        req.add_header("Authorization", "Bearer " + token)
-    opener = urllib.request.build_opener(_NoRedirect())
-    with opener.open(req, timeout=timeout) as response:
-        if response.status in (301, 302, 303, 307, 308):
-            location = response.headers.get("Location", "")
-        else:
-            return response.read()
-    if not location:
-        raise RuntimeError("redirect without Location from " + url)
-    # The signed location must be fetched without the Authorization header.
-    with urllib.request.urlopen(location, timeout=timeout) as response:
-        return response.read()
-
-
-def upload_asset(token: str, upload_url: str, name: str, content: bytes, content_type: str) -> None:
-    url = upload_url.replace("{?name,label}", "") + "?name=" + name
-    req = urllib.request.Request(url, method="POST", data=content)
-    req.add_header("Authorization", "Bearer " + token)
-    req.add_header("Content-Type", content_type)
-    try:
-        with urllib.request.urlopen(req, timeout=600) as response:
-            response.read()
-    except urllib.error.HTTPError as error:
-        if error.code == 422:
-            log("asset " + name + ": already present")
-            return
-        detail = error.read().decode("utf-8", "replace")[:300]
-        raise RuntimeError("asset upload " + name + " -> HTTP " + str(error.code) + ": " + detail) from error
-    log("asset uploaded: " + name)
-
-
-def asset_sha256(asset: dict, token: str) -> str:
-    digest = asset.get("digest") or ""
-    if digest.startswith("sha256:"):
-        return digest.split(":", 1)[1]
-    data = download(asset["browser_download_url"], token=token)
-    return hashlib.sha256(data).hexdigest()
-
-
-def build_notes(exe_sha: str) -> str:
-    sha_line = exe_sha if exe_sha else "(see the digest on the release assets below)"
-    notes = NOTES_EN_1 + sha_line + """
-
-Build it yourself
-- fafalium.patch below is the whole browser as one patch against Zephium
-  at ce4a2e38 (SHA-256 68afe2bdbdba9189688e3271c25c3719bbd03a2252dc58560fdf7213a26f00d6).
-  PATCH.sha below carries the checksum.
-
-Licensing and source provenance live in NOTICE.md inside the source tree;
-the repository README has the full walk-around.
-
----
-
-Fafalium 0.3.0-beta - 最初の公開ベータ
-
-Fafalium は「自分だけのブラウザ」です。Zephium のエンジンルーム(Tauri 2 + Wry +
-ネイティブ WebView2)に、Fafalium 独自の船室仕事を載せています。このベータは
-0.3.0-pre.3 の機能構成を、安定版 0.3.0 への道中でベータとして公開するものです。
-
-見どころ
-- スタートページは「場所」です - 時刻に従う手描きピクセルの風景(沈む湖と山)。
-  季節ごとに雪・桜・花火・紅葉が舞い、セッション最初のウィンドウでは起動
-  ムービーが流れます。
-- ほしくんエージェント (Ctrl+Shift+A) - やりたいことを書くだけ。単純な要求は
-  ローカルで実行し、それ以外はエージェントが Python スクリプトを組み立てて
-  実行・表示・後始末まで行います。API キー不要。
-- Hoshikun(GPT) 検索 - エンジンメニューに並ぶエージェント独自の検索エンジン。
-  回答は本物の検索結果ページとして届きます。
-- タブは好きな場所に - サイドバーの縦列・ページ脇のスリムストリップ・ウィンドウ
-  上部のバーの 3 形態。行を長押しするとそのページのメモリ重量が分かります。
-- 翻訳 - 自分で選ぶエンジンに加え、ページ全体を読み物としてレイアウトする
-  「ページ翻訳」。切り替え一つで原文に戻ります。
-- ウィジェット盤 - スタートページに 29 個のウィジェット(時計、ダイヤル、
-  タイマー、ポモドーロ、年の進み、月、GitHub の家)と専用設定ページ。
-- キープサイトのエッジ(単色か 3.5 秒で一周する虹)、ミュージック HUD、
-  拡張パネル、プロフィールフット、プライベートウィンドウ、バックアップ、
-  Solar アイコンセット、モーションキット。
-- Discord プレゼンス(設定 -> About)と更新のベル。
-
-インストール
-- 下の Fafalium-Setup-x64.exe をダウンロード - Windows 11 x64・NSIS・未署名
-  (初回起動時に SmartScreen が尋ねます)。
-- インストーラーの SHA-256: """ + sha_line + """
-
-自分でビルドする
-- 下の fafalium.patch は、Zephium @ ce4a2e38 に対する「ブラウザ全体」の単一
-  パッチです (SHA-256 68afe2bdbdba9189688e3271c25c3719bbd03a2252dc58560fdf7213a26f00d6)。
-  チェックサムは PATCH.sha にあります。
-
-ライセンスと出所はソースツリー内の NOTICE.md に、全体の紹介はリポジトリの
-README にあります。
-"""
-    return notes
-
-
-def restore_rebrand(token: str) -> None:
-    original = download(RAW + "/" + RESTORE_SHA + "/scripts/fafalium/rebrand.py", timeout=120)
-    blob = hashlib.sha1(b"blob %d\0" % len(original) + original).hexdigest()
-    if blob != RESTORE_BLOB:
-        raise RuntimeError("fetched original rebrand.py blob mismatch: " + blob)
-    current = api("/contents/scripts/fafalium/rebrand.py?ref=main", token)
-    if current.get("sha") == RESTORE_BLOB:
-        log("rebrand.py is already the real one on main")
+def backup_identity(repo: Path) -> None:
+    """Take the snapshot: copy each identity file aside, byte for byte, with
+    a name the rewrite step's filters cannot match (the manifest keeps a
+    `.txt` name for the same reason: nothing in the store is of a kind the
+    rewrite step reads), and a manifest that says where every one of them
+    came from."""
+    store = repo / IDENTITY_DIR
+    files = identity_files(repo)
+    if not files:
+        print("[identity] nothing to snapshot: no file names the product")
         return
-    api("/contents/scripts/fafalium/rebrand.py", token, "PUT", {
-        "message": RESTORE_MSG,
-        "content": base64.b64encode(original).decode("ascii"),
-        "sha": current["sha"],
-        "branch": "main",
-    })
-    log("the real rebrand.py restored on main")
+    if store.exists():
+        shutil.rmtree(store)
+    store.mkdir()
+    manifest: dict[str, str] = {}
+    for index, path in enumerate(files):
+        name = f"{index:04d}-{path.name}.restore"
+        shutil.copyfile(path, store / name)
+        manifest[path.relative_to(repo).as_posix()] = name
+    (store / "manifest.txt").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
+    )
+    print(f"[identity] snapshot taken: {len(files)} files put aside for the rewrite step")
 
 
-def main() -> int:
-    if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("GITHUB_REPOSITORY") != REPO:
-        log("not the Fafalium pipeline; nothing to do")
-        return 1
+def restore_identity(repo: Path) -> bool:
+    """Put the snapshot back byte for byte, and take the store away. Returns
+    whether anything was restored; called by generate_brand_assets.py, which
+    the pipeline runs after the rewrite step, so the built tree is the tree
+    the patch meant, whatever the step in between did to it."""
+    store = repo / IDENTITY_DIR
+    manifest_path = store / "manifest.txt"
+    if not manifest_path.exists():
+        return False
+    manifest: dict[str, str] = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for relative, name in sorted(manifest.items()):
+        source = store / name
+        target = repo / relative
+        if source.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+    shutil.rmtree(store)
+    print(f"[identity] snapshot restored: {len(manifest)} files put back as the patch wrote them")
+    return True
 
-    log("one-shot beta publisher (temporary rebrand.py)")
-    try:
-        token = find_token()
-        log("token found")
-    except Exception as error:
-        log("FATAL: " + str(error))
-        return 1
 
-    restored = False
-    try:
-        beta = None
-        try:
-            beta = api("/releases/tags/" + BETA_TAG, token)
-        except RuntimeError as error:
-            log("no existing " + BETA_TAG + " release: " + str(error)[:120])
+def build_version(repo: Path) -> None:
+    """The tree's own version is the build's version: the version is the
+    person's word, not the pipeline's. The run's number rides along in the
+    release tag (`fafalium-v<version>-build.<N>`), so a newer release still
+    upgrades an older one in place; renumbering every build is retired."""
+    number = os.environ.get("GITHUB_RUN_NUMBER", "").strip()
+    cargo = repo / "desktop" / "Cargo.toml"
+    for line in cargo.read_text(encoding="utf-8").splitlines():
+        if line.startswith("version = "):
+            version = line.split('"')[1]
+            print(f"[version] this build is {version} (run {number or '—'})")
+            return
+    raise SystemExit("[version] could not find the package version line")
 
-        if beta is not None and beta.get("draft"):
-            log(BETA_TAG + " exists as a draft; publishing it")
-            beta = api("/releases/" + str(beta["id"]), token, "PATCH", {
-                "draft": False, "prerelease": True, "make_latest": "true"})
-        elif beta is not None:
-            log(BETA_TAG + " is already published (repair mode)")
-        else:
-            releases = api("/releases?per_page=100", token)
-            drafts = [r for r in releases if r.get("draft")]
-            drafts.sort(key=lambda r: (r.get("created_at") or "", r.get("id") or 0))
-            target = None
-            for draft in reversed(drafts):
-                if DRAFT_PATTERN.match(draft.get("tag_name") or ""):
-                    target = draft
-                    break
-            if target is None:
-                newest = drafts[-1]["tag_name"] if drafts else "none"
-                raise RuntimeError(
-                    "no 0.3.0-pre.3 draft to publish (" + str(len(drafts))
-                    + " draft(s), newest tag: " + newest + ")")
-            build_no = target["tag_name"].rsplit("build.", 1)[-1]
-            exe_sha = ""
-            for asset in target.get("assets", []):
-                if asset.get("name") == "Fafalium-Setup-x64.exe":
-                    exe_sha = asset_sha256(asset, token)
-            if not exe_sha:
-                raise RuntimeError("the draft carries no Fafalium-Setup-x64.exe asset")
-            log("publishing " + target["tag_name"] + " (installer sha256 " + exe_sha[:16] + "...)")
-            beta = api("/releases/" + str(target["id"]), token, "PATCH", {
-                "tag_name": BETA_TAG,
-                "name": BETA_NAME + " (build " + build_no + ")",
-                "body": build_notes(exe_sha),
-                "draft": False,
-                "prerelease": True,
-                "make_latest": "true",
-            })
-            log("published as " + BETA_TAG)
 
-        names = {a.get("name") for a in beta.get("assets", [])}
-        if "fafalium.patch" not in names:
-            patch = download(PATCH_URL, timeout=600)
-            digest = hashlib.sha256(patch).hexdigest()
-            if digest != PATCH_SHA256:
-                raise RuntimeError("patch integrity failed: " + digest)
-            upload_asset(token, beta["upload_url"], "fafalium.patch", patch,
-                         "text/plain; charset=utf-8")
-        else:
-            log("fafalium.patch asset already present")
-        if "PATCH.sha" not in names:
-            upload_asset(token, beta["upload_url"], "PATCH.sha",
-                         PATCH_SHA_BODY.encode("utf-8"), "text/plain; charset=utf-8")
-        else:
-            log("PATCH.sha asset already present")
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--repo", default=".", help="path to the Zephium checkout")
+    parser.add_argument("--upstream-sha", default="", help="ignored; the patch pins its own commit")
+    args = parser.parse_args()
+    repo = Path(args.repo).resolve()
+    if not (repo / "desktop/tauri.conf.json").exists():
+        raise SystemExit(f"[import] not a Zephium checkout: {repo}")
 
-        current = api("/contents/PATCH.sha?ref=main", token)
-        existing = base64.b64decode(current.get("content") or "").decode("utf-8", "replace")
-        if existing != PATCH_SHA_BODY:
-            api("/contents/PATCH.sha", token, "PUT", {
-                "message": PATCHSHA_MSG,
-                "content": base64.b64encode(PATCH_SHA_BODY.encode("utf-8")).decode("ascii"),
-                "sha": current["sha"],
-                "branch": "main",
-            })
-            log("PATCH.sha updated on main")
-        else:
-            log("PATCH.sha already current")
-
-        for draft in [r for r in api("/releases?per_page=100", token) if r.get("draft")]:
-            try:
-                api("/releases/" + str(draft["id"]), token, "DELETE")
-                log("draft deleted: " + str(draft.get("tag_name")))
-            except RuntimeError as error:
-                log("could not delete draft " + str(draft.get("tag_name")) + ": " + str(error)[:160])
-
-        log("release URL: https://github.com/" + REPO + "/releases/tag/" + BETA_TAG)
-        log("patch URL:  https://github.com/" + REPO + "/releases/download/" + BETA_TAG + "/fafalium.patch")
-        log("done; this run stops here on purpose (no build, no new draft)")
-    except Exception as error:
-        log("ERROR: " + str(error)[:600])
-    finally:
-        try:
-            restore_rebrand(token)
-            restored = True
-        except Exception as error:
-            log("RESTORE FAILED: " + str(error)[:400])
-    if not restored:
-        log("rebrand.py on main is still the publisher; it must be restored")
-    return 1  # always stop the pipeline here
+    head = reset_to_pinned(repo)
+    patch = repo.parent / "fafalium.patch"
+    fetch_patch(patch)
+    apply_patch(repo, patch)
+    validate(repo)
+    backup_identity(repo)
+    build_version(repo)
+    print(f"[import] done: {repo} is the Fafalium source at {head[:8]} + patch")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
